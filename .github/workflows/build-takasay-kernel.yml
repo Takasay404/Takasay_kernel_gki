@@ -93,10 +93,10 @@ jobs:
       - name: Build GKI kernel 6.12.38 (4K) dengan Bazel/Kleaf
         run: |
           cd gki-work
-          if [ "${{ inputs.lto_mode }}" = "fast" ]; then
-            tools/bazel run --config=fast //common:kernel_aarch64_dist -- --dist_dir=out/dist
+                    if [ "${{ inputs.lto_mode }}" = "fast" ]; then
+            tools/bazel run --config=fast //common:kernel_aarch64_dist -- --destdir=out/dist
           else
-            tools/bazel run //common:kernel_aarch64_dist -- --dist_dir=out/dist
+            tools/bazel run //common:kernel_aarch64_dist -- --destdir=out/dist
           fi
           ls -lh out/dist/
 
