@@ -1,4 +1,4 @@
-name: Build Takasay Kernel (android16-6.12.38-4k)
+name: Build Takasay Kernel Gaming (android16-6.12.38-4k)
 
 on:
   workflow_dispatch:
@@ -12,6 +12,14 @@ on:
           - "KernelSU-Next"
           - "KernelSU"
           - "None"
+      lto_mode:
+        description: "Mode optimasi compiler"
+        required: true
+        default: "full-lto"
+        type: choice
+        options:
+          - "full-lto"
+          - "fast"
       local_name:
         description: "Nama custom kernel (tampil di uname -r)"
         required: true
@@ -25,15 +33,15 @@ env:
   KERNEL_BRANCH: "android16-6.12"
   KERNEL_VERSION: "6.12.38"
   KMI_GEN: "android16-5"
-  OUT_ZIP_NAME: "Takasay-Kernel-6.12.38-4k-AnyKernel3"
+  OUT_ZIP_NAME: "Takasay-Kernel-Gaming-6.12.38-4k-AnyKernel3"
 
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
 
     steps:
-      - name: Bersihkan ruang disk runner (hapus tool bawaan yang tidak perlu)
+      - name: Bersihkan ruang disk runner
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sudo apt-get clean
@@ -54,16 +62,16 @@ jobs:
           chmod a+x "$HOME/bin/repo"
           echo "$HOME/bin" >> "$GITHUB_PATH"
 
-      - name: Clone source GKI android16-6.12 (shallow untuk hemat waktu & disk)
+      - name: Clone source GKI android16-6.12 (shallow)
         run: |
           mkdir -p gki-work && cd gki-work
           repo init --depth=1 \
             -u https://android.googlesource.com/kernel/manifest \
-            -b common-${KERNEL_BRANCH}-2025-08
+            -b common-${KERNEL_BRANCH}
           repo sync -c -j$(nproc --all) --no-tags --no-clone-bundle --optimized-fetch
           ls -la
 
-      - name: Tambahkan KernelSU / KernelSU-Next (opsional)
+      - name: Tambahkan KernelSU-Next / KernelSU (opsional)
         if: ${{ inputs.ksu_variant != 'None' }}
         run: |
           cd gki-work/common
@@ -73,25 +81,33 @@ jobs:
             curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -
           fi
 
-      - name: Aktifkan custom LOCALVERSION (-Takasay) & BBR
+      - name: Konfigurasi Gaming & Daily (tetap aman untuk KMI)
         run: |
           cd gki-work/common
           CFG="arch/arm64/configs/gki_defconfig"
-          echo "" >> "$CFG"
-          echo "# --- Takasay Custom Config ---" >> "$CFG"
-          echo "CONFIG_TCP_CONG_ADVANCED=y" >> "$CFG"
-          echo "CONFIG_TCP_CONG_BBR=y" >> "$CFG"
-          echo "CONFIG_DEFAULT_BBR=y" >> "$CFG"
-          echo "CONFIG_NET_SCH_FQ=y" >> "$CFG"
+          cat << 'EOF' >> "$CFG"
+
+          # --- Takasay Gaming & Daily (KMI-safe) ---
+          CONFIG_TCP_CONG_ADVANCED=y
+          CONFIG_TCP_CONG_BBR=y
+          CONFIG_DEFAULT_BBR=y
+          CONFIG_NET_SCH_FQ=y
+          CONFIG_TCP_CONG_CUBIC=y
+          CONFIG_TCP_CONG_WESTWOOD=y
+          EOF
           echo "CONFIG_LOCALVERSION=\"${{ inputs.local_name }}\"" >> "$CFG"
-          # Pastikan tetap 4K page size (cocok dengan Infinix Hot 60 Pro+ X6886)
+          # Pastikan tetap 4K page size untuk Infinix Hot 60 Pro+ (X6886)
           sed -i 's/CONFIG_ARM64_16K_PAGES=y/# CONFIG_ARM64_16K_PAGES is not set/g' "$CFG"
           grep -q "CONFIG_ARM64_4K_PAGES=y" "$CFG" || echo "CONFIG_ARM64_4K_PAGES=y" >> "$CFG"
 
       - name: Build GKI kernel 6.12.38 (4K) dengan Bazel/Kleaf
         run: |
           cd gki-work
-          tools/bazel run --config=fast //common:kernel_aarch64_dist -- --dist_dir=out/dist
+          if [ "${{ inputs.lto_mode }}" = "fast" ]; then
+            tools/bazel run --config=fast //common:kernel_aarch64_dist -- --dist_dir=out/dist
+          else
+            tools/bazel run //common:kernel_aarch64_dist -- --dist_dir=out/dist
+          fi
           ls -lh out/dist/
 
       - name: Kemas menjadi AnyKernel3.zip siap flash
@@ -101,16 +117,15 @@ jobs:
           cp gki-work/out/dist/Image AnyKernel3/Image
           sed -i 's/do.devicecheck=1/do.devicecheck=0/' AnyKernel3/anykernel.sh
           sed -i 's/BLOCK=.*/BLOCK=boot;/' AnyKernel3/anykernel.sh
-          sed -i 's/kernel.string=.*/kernel.string=Takasay Kernel (android16-6.12.38-4k)/' AnyKernel3/anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=Takasay Kernel Gaming (6.12.38-4k)/' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r9 "../${OUT_ZIP_NAME}-${{ inputs.ksu_variant }}.zip" . -x ".git*"
+          zip -r9 "../${OUT_ZIP_NAME}-${{ inputs.ksu_variant }}-${{ inputs.lto_mode }}.zip" . -x ".git*"
           cd ..
-          ls -lh "${OUT_ZIP_NAME}-${{ inputs.ksu_variant }}.zip"
+          ls -lh "${OUT_ZIP_NAME}-${{ inputs.ksu_variant }}-${{ inputs.lto_mode }}.zip"
 
       - name: Upload Artifact AnyKernel3.zip
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.OUT_ZIP_NAME }}-${{ inputs.ksu_variant }}
-          path: ${{ env.OUT_ZIP_NAME }}-${{ inputs.ksu_variant }}.zip
+          name: ${{ env.OUT_ZIP_NAME }}-${{ inputs.ksu_variant }}-${{ inputs.lto_mode }}
+          path: ${{ env.OUT_ZIP_NAME }}-${{ inputs.ksu_variant }}-${{ inputs.lto_mode }}.zip
           retention-days: 30
-          
