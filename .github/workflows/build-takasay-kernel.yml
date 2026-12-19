@@ -85,20 +85,10 @@ jobs:
         run: |
           cd gki-work/common
           CFG="arch/arm64/configs/gki_defconfig"
-          cat << 'EOF' >> "$CFG"
-
-          # --- Takasay Gaming & Daily (KMI-safe) ---
-          CONFIG_TCP_CONG_ADVANCED=y
-          CONFIG_TCP_CONG_BBR=y
-          CONFIG_DEFAULT_BBR=y
-          CONFIG_NET_SCH_FQ=y
-          CONFIG_TCP_CONG_CUBIC=y
-          CONFIG_TCP_CONG_WESTWOOD=y
-          EOF
-          echo "CONFIG_LOCALVERSION=\"${{ inputs.local_name }}\"" >> "$CFG"
-          # Pastikan tetap 4K page size untuk Infinix Hot 60 Pro+ (X6886)
-          sed -i 's/CONFIG_ARM64_16K_PAGES=y/# CONFIG_ARM64_16K_PAGES is not set/g' "$CFG"
-          grep -q "CONFIG_ARM64_4K_PAGES=y" "$CFG" || echo "CONFIG_ARM64_4K_PAGES=y" >> "$CFG"
+          sed -i 's|^CONFIG_LOCALVERSION=.*|CONFIG_LOCALVERSION="${{ inputs.local_name }}"|' "$CFG"
+          sed -i 's|^# CONFIG_TCP_CONG_WESTWOOD is not set|CONFIG_TCP_CONG_WESTWOOD=y|' "$CFG"
+          grep -q '^CONFIG_DEFAULT_BBR=y' "$CFG" || sed -i '/^CONFIG_TCP_CONG_BBR=y/a CONFIG_DEFAULT_BBR=y' "$CFG"
+          grep -nE 'LOCALVERSION|WESTWOOD|DEFAULT_BBR|TCP_CONG_BBR' "$CFG"
 
       - name: Build GKI kernel 6.12.38 (4K) dengan Bazel/Kleaf
         run: |
