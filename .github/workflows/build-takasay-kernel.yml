@@ -1,0 +1,116 @@
+name: Build Takasay Kernel (android16-6.12.38-4k)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ksu_variant:
+        description: "Pilih varian KernelSU"
+        required: true
+        default: "KernelSU-Next"
+        type: choice
+        options:
+          - "KernelSU-Next"
+          - "KernelSU"
+          - "None"
+      local_name:
+        description: "Nama custom kernel (tampil di uname -r)"
+        required: true
+        default: "-Takasay"
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  KERNEL_BRANCH: "android16-6.12"
+  KERNEL_VERSION: "6.12.38"
+  KMI_GEN: "android16-5"
+  OUT_ZIP_NAME: "Takasay-Kernel-6.12.38-4k-AnyKernel3"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Bersihkan ruang disk runner (hapus tool bawaan yang tidak perlu)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get clean
+          df -h
+
+      - name: Install dependensi build kernel Android
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache curl flex git libelf-dev \
+            libncurses-dev libssl-dev python3 python-is-python3 \
+            rsync unzip xz-utils zip zstd jq
+
+      - name: Setup repo tool Google
+        run: |
+          mkdir -p "$HOME/bin"
+          curl -sSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod a+x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Clone source GKI android16-6.12 (shallow untuk hemat waktu & disk)
+        run: |
+          mkdir -p gki-work && cd gki-work
+          repo init --depth=1 \
+            -u https://android.googlesource.com/kernel/manifest \
+            -b common-${KERNEL_BRANCH}-2025-08
+          repo sync -c -j$(nproc --all) --no-tags --no-clone-bundle --optimized-fetch
+          ls -la
+
+      - name: Tambahkan KernelSU / KernelSU-Next (opsional)
+        if: ${{ inputs.ksu_variant != 'None' }}
+        run: |
+          cd gki-work/common
+          if [ "${{ inputs.ksu_variant }}" = "KernelSU-Next" ]; then
+            curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -s next
+          else
+            curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -
+          fi
+
+      - name: Aktifkan custom LOCALVERSION (-Takasay) & BBR
+        run: |
+          cd gki-work/common
+          CFG="arch/arm64/configs/gki_defconfig"
+          echo "" >> "$CFG"
+          echo "# --- Takasay Custom Config ---" >> "$CFG"
+          echo "CONFIG_TCP_CONG_ADVANCED=y" >> "$CFG"
+          echo "CONFIG_TCP_CONG_BBR=y" >> "$CFG"
+          echo "CONFIG_DEFAULT_BBR=y" >> "$CFG"
+          echo "CONFIG_NET_SCH_FQ=y" >> "$CFG"
+          echo "CONFIG_LOCALVERSION=\"${{ inputs.local_name }}\"" >> "$CFG"
+          # Pastikan tetap 4K page size (cocok dengan Infinix Hot 60 Pro+ X6886)
+          sed -i 's/CONFIG_ARM64_16K_PAGES=y/# CONFIG_ARM64_16K_PAGES is not set/g' "$CFG"
+          grep -q "CONFIG_ARM64_4K_PAGES=y" "$CFG" || echo "CONFIG_ARM64_4K_PAGES=y" >> "$CFG"
+
+      - name: Build GKI kernel 6.12.38 (4K) dengan Bazel/Kleaf
+        run: |
+          cd gki-work
+          tools/bazel run --config=fast //common:kernel_aarch64_dist -- --dist_dir=out/dist
+          ls -lh out/dist/
+
+      - name: Kemas menjadi AnyKernel3.zip siap flash
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          rm -rf AnyKernel3/.git AnyKernel3/README.md AnyKernel3/LICENSE
+          cp gki-work/out/dist/Image AnyKernel3/Image
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/' AnyKernel3/anykernel.sh
+          sed -i 's/BLOCK=.*/BLOCK=boot;/' AnyKernel3/anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=Takasay Kernel (android16-6.12.38-4k)/' AnyKernel3/anykernel.sh
+          cd AnyKernel3
+          zip -r9 "../${OUT_ZIP_NAME}-${{ inputs.ksu_variant }}.zip" . -x ".git*"
+          cd ..
+          ls -lh "${OUT_ZIP_NAME}-${{ inputs.ksu_variant }}.zip"
+
+      - name: Upload Artifact AnyKernel3.zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.OUT_ZIP_NAME }}-${{ inputs.ksu_variant }}
+          path: ${{ env.OUT_ZIP_NAME }}-${{ inputs.ksu_variant }}.zip
+          retention-days: 30
+          
